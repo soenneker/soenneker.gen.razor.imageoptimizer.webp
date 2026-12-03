@@ -82,8 +82,9 @@ public sealed class ImageOptimizerWebpWriteRunner : IImageOptimizerWebpWriteRunn
         WebpOptions options, bool force, bool failOnError, CancellationToken cancellationToken)
     {
         var extensions = new HashSet<string>(sourceExtensions.Select(extension => "." + extension), StringComparer.OrdinalIgnoreCase);
+        var extensionLookup = extensions.GetAlternateLookup<ReadOnlySpan<char>>();
         string[] sources = (await _fileUtil.GetAllFileNamesInDirectoryRecursively(wwwRoot, log: false, cancellationToken))
-                           .Where(path => extensions.Contains(Path.GetExtension(path)))
+                           .Where(path => extensionLookup.Contains(Path.GetExtension(path.AsSpan())))
                            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
 
         var generated = 0;
