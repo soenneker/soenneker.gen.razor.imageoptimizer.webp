@@ -90,7 +90,7 @@ public sealed class ImageOptimizerWebpWriteRunner : IImageOptimizerWebpWriteRunn
         var generated = 0;
         var skipped = 0;
         var failed = 0;
-        var claimedOutputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var claimedOutputs = new Dictionary<string, string>(sources.Length, StringComparer.OrdinalIgnoreCase);
 
         foreach (string source in sources)
         {
@@ -107,17 +107,16 @@ public sealed class ImageOptimizerWebpWriteRunner : IImageOptimizerWebpWriteRunn
                 continue;
             }
 
-            if (claimedOutputs.TryGetValue(output, out string? claimedBy) &&
-                !string.Equals(source, claimedBy, StringComparison.OrdinalIgnoreCase))
+            if (!claimedOutputs.TryAdd(output, source) &&
+                !string.Equals(source, claimedOutputs[output], StringComparison.OrdinalIgnoreCase))
             {
                 failed++;
-                await Console.Error.WriteLineAsync($"Output collision: '{source}' and '{claimedBy}' both map to '{output}'.");
+                await Console.Error.WriteLineAsync($"Output collision: '{source}' and '{claimedOutputs[output]}' both map to '{output}'.");
                 if (failOnError)
                     return 1;
                 continue;
             }
 
-            claimedOutputs[output] = source;
             if (!force && await IsUpToDate(source, output, cancellationToken))
             {
                 skipped++;
@@ -169,12 +168,10 @@ public sealed class ImageOptimizerWebpWriteRunner : IImageOptimizerWebpWriteRunn
 
     private static string GetOutputPath(string source, string wwwRoot, string? outputRoot)
     {
-        string filename = Path.GetFileNameWithoutExtension(source) + ".webp";
         if (outputRoot is null)
-            return Path.Combine(Path.GetDirectoryName(source)!, filename);
+            return Path.ChangeExtension(source, ".webp");
 
-        string relativeDirectory = Path.GetDirectoryName(Path.GetRelativePath(wwwRoot, source)) ?? "";
-        return Path.Combine(outputRoot, relativeDirectory, filename);
+        return Path.Combine(outputRoot, Path.ChangeExtension(Path.GetRelativePath(wwwRoot, source), ".webp"));
     }
 
     private static bool TryGetRequiredPath(IReadOnlyDictionary<string, string> map, string key, string? basePath, out string? path)
