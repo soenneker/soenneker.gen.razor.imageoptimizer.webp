@@ -36,8 +36,11 @@ public sealed class ImageOptimizerWebpWriteRunner : IImageOptimizerWebpWriteRunn
         if (outputRoot is not null)
             outputRoot = GetFullPath(outputRoot, projectDirectory!);
 
-        string[] sourceExtensions = ParseList(GetOptional(map, "--sourceExtensions") ?? "png;jpg;jpeg")
-                                    .Select(extension => extension.TrimStart('.')).ToArray();
+        string[] sourceExtensions = GetOptional(map, "--sourceExtensions") is { } configured
+            ? ParseList(configured)
+            : ["png", "jpg", "jpeg"];
+        for (int i = 0; i < sourceExtensions.Length; i++)
+            sourceExtensions[i] = sourceExtensions[i].TrimStart('.');
 
         if (!TryParseInt(GetOptional(map, "--quality"), 80, 1, 100, out int quality))
             return Fail("WebP quality must be between 1 and 100");
@@ -81,7 +84,8 @@ public sealed class ImageOptimizerWebpWriteRunner : IImageOptimizerWebpWriteRunn
     private async ValueTask<int> Optimize(string wwwRoot, string? outputRoot, IReadOnlyCollection<string> sourceExtensions,
         WebpOptions options, bool force, bool failOnError, CancellationToken cancellationToken)
     {
-        var extensions = new HashSet<string>(sourceExtensions.Select(extension => "." + extension), StringComparer.OrdinalIgnoreCase);
+        var extensions = new HashSet<string>(sourceExtensions.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (string extension in sourceExtensions) extensions.Add("." + extension);
         var extensionLookup = extensions.GetAlternateLookup<ReadOnlySpan<char>>();
         string[] sources = (await _fileUtil.GetAllFileNamesInDirectoryRecursively(wwwRoot, log: false, cancellationToken))
                            .Where(path => extensionLookup.Contains(Path.GetExtension(path.AsSpan())))
@@ -183,9 +187,11 @@ public sealed class ImageOptimizerWebpWriteRunner : IImageOptimizerWebpWriteRunn
         return true;
     }
 
-    private static string GetFullPath(string path, string basePath) =>
-        Path.IsPathRooted(path.Trim().Trim('"')) ? Path.GetFullPath(path.Trim().Trim('"')) :
-            Path.GetFullPath(Path.Combine(basePath, path.Trim().Trim('"')));
+    private static string GetFullPath(string path, string basePath)
+    {
+        path = path.Trim().Trim('"');
+        return Path.IsPathRooted(path) ? Path.GetFullPath(path) : Path.GetFullPath(Path.Combine(basePath, path));
+    }
 
     private static string[] ParseList(string value) => value.Split([';', ','],
         StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
