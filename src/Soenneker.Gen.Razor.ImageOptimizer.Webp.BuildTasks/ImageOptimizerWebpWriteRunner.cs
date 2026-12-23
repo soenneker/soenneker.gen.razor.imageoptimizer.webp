@@ -79,7 +79,7 @@ public sealed class ImageOptimizerWebpWriteRunner : IImageOptimizerWebpWriteRunn
             force || !string.Equals(settings, previousSettings, StringComparison.Ordinal), failOnError, cancellationToken);
         if (result == 0 && failOnError && !string.Equals(settings, previousSettings, StringComparison.Ordinal))
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+            await _directoryUtil.Create(Path.GetDirectoryName(settingsPath)!, cancellationToken: cancellationToken);
             await _fileUtil.WriteAtomically(settingsPath, settings, cancellationToken: cancellationToken);
         }
         return result;
