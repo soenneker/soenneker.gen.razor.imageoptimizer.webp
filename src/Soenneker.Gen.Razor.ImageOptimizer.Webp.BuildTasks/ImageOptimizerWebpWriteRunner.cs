@@ -95,65 +95,73 @@ public sealed class ImageOptimizerWebpWriteRunner : IImageOptimizerWebpWriteRunn
         var skipped = 0;
         var failed = 0;
         var claimedOutputs = new Dictionary<string, string>(sources.Length, StringComparer.OrdinalIgnoreCase);
+        var sourcePaths = new HashSet<string>(sources, StringComparer.OrdinalIgnoreCase);
 
         foreach (string source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string output = GetOutputPath(source, wwwRoot, outputRoot);
 
-            if (string.Equals(source, output, StringComparison.OrdinalIgnoreCase))
+            if (sourcePaths.Contains(output))
             {
                 failed++;
                 await Console.Error.WriteLineAsync(
-                    $"Refusing to overwrite source image '{source}'. Remove 'webp' from ImageOptimizerWebpSourceExtensions.");
+                    $"Refusing to overwrite source image '{output}'. Remove 'webp' from ImageOptimizerWebpSourceExtensions.");
                 if (failOnError)
                     return 1;
                 continue;
             }
 
-            if (!claimedOutputs.TryAdd(output, source) &&
-                !string.Equals(source, claimedOutputs[output], StringComparison.OrdinalIgnoreCase))
+            if (!claimedOutputs.TryAdd(output, source))
             {
                 failed++;
                 await Console.Error.WriteLineAsync($"Output collision: '{source}' and '{claimedOutputs[output]}' both map to '{output}'.");
                 if (failOnError)
                     return 1;
-                continue;
             }
+        }
 
-            if (!force && await IsUpToDate(source, output, cancellationToken))
+        // Reserve destinations before starting workers. Each worker launches a threaded encoder.
+        await Parallel.ForEachAsync(claimedOutputs, new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 4),
+            CancellationToken = cancellationToken
+        }, async (pair, token) =>
+        {
+            if (failOnError && Volatile.Read(ref failed) != 0)
+                return;
+            (string output, string source) = pair;
+            if (!force && await IsUpToDate(source, output, token))
             {
-                skipped++;
-                continue;
+                Interlocked.Increment(ref skipped);
+                return;
             }
 
             string outputDirectory = Path.GetDirectoryName(output)!;
-            await _directoryUtil.Create(outputDirectory, log: false, cancellationToken);
+            await _directoryUtil.Create(outputDirectory, log: false, token);
             string temporaryOutput = Path.Combine(outputDirectory, $".{Path.GetFileName(output)}.{Guid.NewGuid():N}.tmp.webp");
 
             try
             {
-                await _libvipsUtil.ConvertToWebp(source, temporaryOutput, options, cancellationToken);
-                await _fileUtil.Move(temporaryOutput, output, log: false, cancellationToken);
-                generated++;
+                await _libvipsUtil.ConvertToWebp(source, temporaryOutput, options, token);
+                await _fileUtil.Move(temporaryOutput, output, log: false, token);
+                Interlocked.Increment(ref generated);
                 Console.WriteLine($"Optimized {Path.GetRelativePath(wwwRoot, source)} -> {output}");
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 throw;
             }
             catch (Exception exception)
             {
-                failed++;
+                Interlocked.Increment(ref failed);
                 await Console.Error.WriteLineAsync($"Failed to optimize '{source}' as WebP: {exception.Message}");
-                if (failOnError)
-                    return 1;
             }
             finally
             {
                 await _fileUtil.TryDelete(temporaryOutput, log: false, CancellationToken.None);
             }
-        }
+        });
 
         Console.WriteLine(
             $"Soenneker.Gen.Razor.ImageOptimizer.Webp: {sources.Length} source(s), {generated} generated, {skipped} up-to-date, {failed} failed.");
